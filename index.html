@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Magic Sand Sort</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Subtle ambient floating stardust canvas background is rendered inside the main canvas -->
+
+    <!-- Top HUD -->
+    <header class="hud-top">
+      <div class="hud-left">
+        <button id="btn-menu" class="icon-btn" title="Game Modes & Levels" aria-label="Menu">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+            <line x1="4" y1="7" x2="20" y2="7" />
+            <line x1="4" y1="12" x2="20" y2="12" />
+            <line x1="4" y1="17" x2="20" y2="17" />
+          </svg>
+        </button>
+        <div class="level-pill" id="level-pill">
+          <span class="mode-badge" id="mode-badge">CLASSIC</span>
+          <span class="level-title" id="level-title">Level 1</span>
+        </div>
+      </div>
+
+      <div class="hud-center">
+        <div class="moves-pill" title="Moves made">
+          <span class="pill-label">Moves</span>
+          <span class="pill-value" id="moves-count">0</span>
+        </div>
+        <div class="stardust-pill" title="Stardust earned from completing levels">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="#ffd86b" aria-hidden="true">
+            <path d="M12 2l2.6 6.7L21 11.3l-6.4 2.6L12 21l-2.6-7.1L3 11.3l6.4-2.6L12 2z"/>
+          </svg>
+          <span class="pill-value" id="stardust-count">120</span>
+        </div>
+      </div>
+
+      <div class="hud-right">
+        <button id="btn-symbols" class="icon-btn" title="Toggle Colorblind Alchemical Symbols" aria-label="Toggle Symbols">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="12 3 21 19 3 19" />
+            <circle cx="12" cy="14" r="2.2" />
+          </svg>
+        </button>
+        <button id="btn-sound" class="icon-btn" title="Toggle Sound" aria-label="Toggle Sound">
+          <svg id="icon-sound-on" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+            <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+            <path d="M19 5a9.5 9.5 0 0 1 0 14" />
+          </svg>
+          <svg id="icon-sound-off" class="hidden" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+            <line x1="22" y1="9" x2="16" y2="15" />
+            <line x1="16" y1="9" x2="22" y2="15" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Level Twist Banner (hidden when no special twist) -->
+    <div id="twist-banner" class="twist-banner hidden">
+      <span id="twist-text"></span>
+    </div>
+
+    <!-- Main Interactive Canvas Stage -->
+    <main class="stage-wrap" id="stage-wrap">
+      <canvas id="game-canvas"></canvas>
+
+      <!-- Floating Deadlock / Toast Notification -->
+      <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+      <!-- No Moves Left Helper Strip -->
+      <div id="deadlock-bar" class="deadlock-bar hidden">
+        <span>No valid pours left!</span>
+        <button id="btn-deadlock-undo" class="mini-action-btn">Undo</button>
+        <button id="btn-deadlock-bottle" class="mini-action-btn accent">+1 Bottle</button>
+        <button id="btn-deadlock-restart" class="mini-action-btn">Restart</button>
+      </div>
+    </main>
+
+    <!-- Bottom Magic Boosters Dock -->
+    <footer class="hud-bottom">
+      <button id="btn-undo" class="booster-btn" title="Undo last pour (Z)">
+        <span class="booster-icon">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 10h11a5 5 0 1 1 0 10h-3" />
+            <polyline points="7 6 3 10 7 14" />
+          </svg>
+        </span>
+        <span class="booster-label">Undo</span>
+        <span class="booster-badge" id="badge-undo">5</span>
+      </button>
+
+      <button id="btn-restart" class="booster-btn" title="Restart level (R)">
+        <span class="booster-icon">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+            <polyline points="21 3 21 9 15 9" />
+          </svg>
+        </span>
+        <span class="booster-label">Restart</span>
+      </button>
+
+      <button id="btn-hint" class="booster-btn" title="Magic Hint (H) - 15 Stardust">
+        <span class="booster-icon">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2a7 7 0 0 0-4 12.75V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.25A7 7 0 0 0 12 2z" />
+            <line x1="9.5" y1="21" x2="14.5" y2="21" />
+          </svg>
+        </span>
+        <span class="booster-label">Hint</span>
+        <span class="booster-badge cost" id="badge-hint">15★</span>
+      </button>
+
+      <button id="btn-add-bottle" class="booster-btn" title="Summon Extra Empty Bottle (B)">
+        <span class="booster-icon">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 3h6" />
+            <path d="M10 3v4.5L7.5 11v8a2 2 0 0 0 2 2h5a2 2 0 0 0 2-2v-8L14 7.5V3" />
+            <line x1="12" y1="12" x2="12" y2="17" />
+            <line x1="9.5" y1="14.5" x2="14.5" y2="14.5" />
+          </svg>
+        </span>
+        <span class="booster-label">+Bottle</span>
+        <span class="booster-badge" id="badge-bottle">2</span>
+      </button>
+
+      <button id="btn-shuffle" class="booster-btn" title="Magic Sift: Shuffle unsolved sand">
+        <span class="booster-icon">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="16 3 21 3 21 8" />
+            <line x1="4" y1="20" x2="21" y2="3" />
+            <polyline points="21 16 21 21 16 21" />
+            <line x1="15" y1="15" x2="21" y2="21" />
+            <line x1="4" y1="4" x2="9" y2="9" />
+          </svg>
+        </span>
+        <span class="booster-label">Sift</span>
+        <span class="booster-badge" id="badge-shuffle">2</span>
+      </button>
+    </footer>
+
+    <!-- Title / Mode Selection Overlay -->
+    <div id="modal-menu" class="modal-backdrop">
+      <div class="modal-card menu-card">
+        <div class="title-emblem">
+          <div class="emblem-glow"></div>
+          <svg viewBox="0 0 64 64" width="54" height="54" aria-hidden="true">
+            <defs>
+              <linearGradient id="sandGrad1" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#f7c948"/>
+                <stop offset="50%" stop-color="#e86f51"/>
+                <stop offset="100%" stop-color="#4ea8de"/>
+              </linearGradient>
+            </defs>
+            <rect x="24" y="6" width="16" height="6" rx="2" fill="#b77b47" stroke="#f7d694" stroke-width="1.5"/>
+            <path d="M25 12v8L16 30v22a6 6 0 0 0 6 6h20a6 6 0 0 0 6-6V30l-9-10v-8z" fill="rgba(255,255,255,0.12)" stroke="#e7d9b8" stroke-width="2.5"/>
+            <path d="M18 35c5-3 9 2 14 0s9-3 14 0v17a4 4 0 0 1-4 4H22a4 4 0 0 1-4-4V35z" fill="url(#sandGrad1)"/>
+            <path d="M22 25v24" stroke="rgba(255,255,255,0.45)" stroke-width="2.2" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <h1 class="game-title">Magic Sand Sort</h1>
+        <p class="game-subtitle">Pour shimmering alchemy sands until every glass bottle holds one pure mineral color.</p>
+
+        <div class="mode-grid">
+          <button class="mode-card active" data-mode="classic">
+            <div class="mode-card-title">Classic Alchemy</div>
+            <div class="mode-card-desc">Progressive levels with mystery sand, sealed bottles &amp; tiny vials.</div>
+            <div class="mode-card-meta" id="meta-classic">Level 1</div>
+          </button>
+
+          <button class="mode-card" data-mode="tall">
+            <div class="mode-card-title">Tall Flasks</div>
+            <div class="mode-card-desc">5 layers deep per bottle for deeper sand-stacking puzzles.</div>
+            <div class="mode-card-meta" id="meta-tall">Level 1</div>
+          </button>
+
+          <button class="mode-card" data-mode="mystery">
+            <div class="mode-card-title">Veiled Sands</div>
+            <div class="mode-card-desc">Lower layers stay hidden in mist until poured clear!</div>
+            <div class="mode-card-meta" id="meta-mystery">Level 1</div>
+          </button>
+
+          <button class="mode-card" data-mode="zen">
+            <div class="mode-card-title">Zen Relax</div>
+            <div class="mode-card-desc">Calm 5–6 color sand pouring with no locks or hidden layers.</div>
+            <div class="mode-card-meta" id="meta-zen">Level 1</div>
+          </button>
+        </div>
+
+        <div class="menu-actions">
+          <button id="btn-play" class="primary-btn">Play Now</button>
+          <button id="btn-close-menu" class="secondary-btn hidden">Resume</button>
+        </div>
+
+        <div class="how-to-strip">
+          <span>Tap a bottle to lift</span>
+          <span>•</span>
+          <span>Tap matching top sand or empty bottle to pour</span>
+          <span>•</span>
+          <span>Keys: Z Undo, R Restart, H Hint</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Victory Modal -->
+    <div id="modal-win" class="modal-backdrop hidden">
+      <div class="modal-card win-card">
+        <div class="win-stars" aria-hidden="true">
+          <span class="star s1">★</span>
+          <span class="star s2">★</span>
+          <span class="star s3">★</span>
+        </div>
+        <h2 class="win-title" id="win-title">Level Complete!</h2>
+        <p class="win-subtitle" id="win-subtitle">Every bottle is corked with pure shimmering sand.</p>
+
+        <div class="win-stats">
+          <div class="win-stat">
+            <span class="stat-label">Moves</span>
+            <span class="stat-val" id="win-moves">14</span>
+          </div>
+          <div class="win-stat">
+            <span class="stat-label">Reward</span>
+            <span class="stat-val gold" id="win-reward">+35 ★</span>
+          </div>
+          <div class="win-stat">
+            <span class="stat-label">Bottles</span>
+            <span class="stat-val" id="win-bottles">4</span>
+          </div>
+        </div>
+
+        <div class="menu-actions">
+          <button id="btn-next-level" class="primary-btn">Next Level →</button>
+          <button id="btn-win-menu" class="secondary-btn">Modes</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/audio.js"></script>
+  <script src="js/solver.js"></script>
+  <script src="js/levels.js"></script>
+  <script src="js/sandEngine.js"></script>
+  <script src="js/game.js"></script>
+</body>
+</html>

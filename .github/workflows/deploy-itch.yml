@@ -1,0 +1,50 @@
+name: Deploy Magic Sand Sort to itch.io
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify required GitHub Secret and Variable are configured
+        env:
+          HAS_KEY: ${{ secrets.BUTLER_API_KEY != '' }}
+          ITCH_TARGET: ${{ vars.ITCH_TARGET }}
+        run: |
+          if [ "$HAS_KEY" != "true" ]; then
+            echo "::error::Missing repository secret BUTLER_API_KEY. Add it under Settings > Secrets and variables > Actions > Secrets."
+            exit 1
+          fi
+          if [ -z "$ITCH_TARGET" ]; then
+            echo "::error::Missing repository variable ITCH_TARGET (format: your-itch-username/your-game-slug). Add it under Settings > Secrets and variables > Actions > Variables."
+            exit 1
+          fi
+
+      - name: Stage clean HTML5 build
+        run: |
+          rm -rf build
+          mkdir -p build
+          cp -r index.html css js build/
+
+      - name: Install official itch.io butler CLI
+        run: |
+          curl -fsSL -o butler.zip https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
+          unzip -q butler.zip -d butler_bin
+          chmod +x butler_bin/butler
+          ./butler_bin/butler --version
+
+      - name: Push HTML5 build to itch.io
+        env:
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+          ITCH_TARGET: ${{ vars.ITCH_TARGET }}
+        run: |
+          ./butler_bin/butler push build "${ITCH_TARGET}:html5"

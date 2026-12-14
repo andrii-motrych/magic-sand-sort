@@ -1,0 +1,18 @@
+# Build artifacts & local archives
+*.zip
+build/
+dist/
+
+# Secrets & local environment files (NEVER commit these)
+.env
+.env.*
+*.key
+*.pem
+butler_creds
+.config/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
