@@ -99,7 +99,8 @@
       this.undosLeft = 5;
       this.addedBottlesThisLevel = 0;
       this.history = [];
-      this.pour = null;
+      this.pours = [];
+      this.nextPourId = 1;
       this.hint = null;
       this.shakes = {};
       this.won = false;
@@ -137,7 +138,8 @@
       this.canvas.addEventListener('pointermove', (e) => {
         if (e.pointerType === 'touch') return;
         const pos = this._eventToCanvas(e);
-        this.hoveredIndex = this._hitTestBottle(pos.x, pos.y);
+        const hit = this._hitTestBottle(pos.x, pos.y);
+        this.hoveredIndex = hit >= 0 && !this._isBottleBusy(hit) ? hit : -1;
         this.canvas.style.cursor = this.hoveredIndex >= 0 ? 'pointer' : 'default';
       });
 
@@ -271,6 +273,39 @@
       this.renderer.resize(rect.width, rect.height);
       if (this.bottles.length > 0) {
         this.layout = this.renderer.computeLayout(this.bottles, this.mainCapacity);
+        for (let i = 0; i < this.pours.length; i++) {
+          this._recomputePourGeometry(this.pours[i]);
+        }
+      }
+    }
+
+    _isBottleBusy(index) {
+      for (let i = 0; i < this.pours.length; i++) {
+        const p = this.pours[i];
+        if (p.fromIndex === index) return true;
+        if (p.toIndex === index && p.phase !== 'return') return true;
+      }
+      return false;
+    }
+
+    _isBottleAirborne(index) {
+      for (let i = 0; i < this.pours.length; i++) {
+        if (this.pours[i].fromIndex === index) return true;
+      }
+      return false;
+    }
+
+    _recomputePourGeometry(p) {
+      const srcRect = this.layout.rects[p.fromIndex];
+      const dstRect = this.layout.rects[p.toIndex];
+      if (!srcRect || !dstRect) return;
+      const targetMouthX = dstRect.cx;
+      const targetMouthY = dstRect.cy - dstRect.h * 0.5 - 10;
+      p.pourX = targetMouthX - (srcRect.h * 0.5) * Math.sin(p.tiltAngle);
+      p.pourY = targetMouthY + (srcRect.h * 0.5) * Math.cos(p.tiltAngle);
+      if (p.phase === 'pour') {
+        p.curX = p.pourX;
+        p.curY = p.pourY;
       }
     }
 
@@ -313,7 +348,7 @@
     }
 
     loadLevel(mode, levelNum, playBurst = true) {
-      global.SandAudio.stopPour();
+      global.SandAudio.stopAllPours();
       this.mode = mode;
       this.levelNum = levelNum;
 
@@ -329,7 +364,7 @@
       this.undosLeft = 5;
       this.addedBottlesThisLevel = 0;
       this.history = [];
-      this.pour = null;
+      this.pours = [];
       this.hint = null;
       this.shakes = {};
       this.won = false;
@@ -360,21 +395,23 @@
       this.elMoves.textContent = String(this.moves);
       this.elStardust.textContent = String(this.save.stardust);
 
+      const hasActivePours = this.pours.length > 0;
+
       // Booster badges
       this.badgeUndo.textContent = this.undosLeft > 0 ? String(this.undosLeft) : '10★';
       this.badgeUndo.classList.toggle('cost', this.undosLeft <= 0);
-      this.btnUndo.disabled = this.history.length === 0 || !!this.pour;
+      this.btnUndo.disabled = this.history.length === 0 || hasActivePours;
 
       this.badgeBottle.textContent = this.save.extraBottleCharges > 0 ? String(this.save.extraBottleCharges) : '25★';
       this.badgeBottle.classList.toggle('cost', this.save.extraBottleCharges <= 0);
-      this.btnAddBottle.disabled = this.addedBottlesThisLevel >= 2 || !!this.pour;
+      this.btnAddBottle.disabled = this.addedBottlesThisLevel >= 2 || hasActivePours;
 
       this.badgeShuffle.textContent = this.save.shuffleCharges > 0 ? String(this.save.shuffleCharges) : '20★';
       this.badgeShuffle.classList.toggle('cost', this.save.shuffleCharges <= 0);
-      this.btnShuffle.disabled = !!this.pour || this.won;
+      this.btnShuffle.disabled = hasActivePours || this.won;
 
-      this.btnHint.disabled = !!this.pour || this.won;
-      this.btnRestart.disabled = !!this.pour;
+      this.btnHint.disabled = hasActivePours || this.won;
+      this.btnRestart.disabled = false;
     }
 
     showToast(msg, durationMs = 2100) {
@@ -391,7 +428,7 @@
     }
 
     _handleCanvasTap(px, py) {
-      if (this.won || this.pour) return;
+      if (this.won) return;
       if (!this.modalMenu.classList.contains('hidden')) return;
 
       const idx = this._hitTestBottle(px, py);
@@ -400,6 +437,17 @@
           this.selectedIndex = -1;
           global.SandAudio.playDeselect();
         }
+        return;
+      }
+
+      // Non-blocking multi-pour: ignore bottles currently involved in an active pour,
+      // while allowing any other two free bottles to select and pour immediately!
+      if (this._isBottleAirborne(idx)) {
+        return;
+      }
+      if (this._isBottleBusy(idx)) {
+        global.SandAudio.playInvalid();
+        this._triggerShake(idx);
         return;
       }
 
@@ -439,14 +487,18 @@
         return;
       }
 
+      // Guard in case selectedIndex somehow became busy
+      if (this._isBottleBusy(this.selectedIndex)) {
+        this.selectedIndex = -1;
+        return;
+      }
+
       // Attempt pour from selectedIndex -> idx
       const src = this.bottles[this.selectedIndex];
       const amt = global.SandSolver.getPourAmount(src, tapped, this.mainCapacity, completedCount);
       if (amt > 0) {
         this._startPour(this.selectedIndex, idx, amt);
       } else {
-        // Smart ergonomic touch: if destination is invalid AND has pourable sand, switch selection if colors don't match and destination isn't full?
-        // Actually in Magic Sort, tapping an incompatible bottle shakes and deselects cleanly (or switches if you tap a non-empty mismatch). Let's play gentle invalid shake & switch selection if tapped bottle is pourable and non-empty so play feels effortless!
         global.SandAudio.playInvalid();
         this._triggerShake(idx);
         if (tapped.layers.length > 0 && !tapped.completed) {
@@ -458,18 +510,10 @@
     }
 
     _startPour(fromIndex, toIndex, amount) {
-      // Save undo snapshot before modifying anything
-      this.history.push({
-        bottles: this._cloneBottles(this.bottles),
-        moves: this.moves
-      });
-      if (this.history.length > 40) this.history.shift();
-
       this.hint = null;
       this.elDeadlockBar.classList.add('hidden');
 
       const srcBottle = this.bottles[fromIndex];
-      const dstBottle = this.bottles[toIndex];
       const srcRect = this.layout.rects[fromIndex];
       const dstRect = this.layout.rects[toIndex];
       const colorId = srcBottle.layers[srcBottle.layers.length - 1];
@@ -489,7 +533,8 @@
 
       const pourDuration = 0.34 + amount * 0.13;
 
-      this.pour = {
+      this.pours.push({
+        id: this.nextPourId++,
         fromIndex,
         toIndex,
         amount,
@@ -512,17 +557,26 @@
         landPos: { x: dstRect.cx, y: dstRect.cy },
         audioStarted: false,
         committed: false
-      };
+      });
 
       this.selectedIndex = -1;
+      if (this.hoveredIndex === fromIndex || this.hoveredIndex === toIndex) {
+        this.hoveredIndex = -1;
+      }
       this.moves++;
       this._updateHUD();
     }
 
-    _commitPourState() {
-      const p = this.pour;
+    _commitPourState(p) {
       if (!p || p.committed) return;
       p.committed = true;
+
+      // Snapshot exact pre-commit state so concurrent pours undo cleanly one move at a time!
+      this.history.push({
+        bottles: this._cloneBottles(this.bottles),
+        moveDelta: 1
+      });
+      if (this.history.length > 40) this.history.shift();
 
       const src = this.bottles[p.fromIndex];
       const dst = this.bottles[p.toIndex];
@@ -570,18 +624,22 @@
       }
     }
 
-    _onPourFinished() {
-      this.pour = null;
+    _onPourFinished(pourId) {
+      const idx = this.pours.findIndex((item) => item.id === pourId);
+      if (idx >= 0) this.pours.splice(idx, 1);
       this._updateHUD();
 
+      // Wait until all simultaneous pours settle before triggering Win or Deadlock
+      if (this.pours.length > 0) return;
+
       // Check Win Condition
-      if (global.SandSolver.isWon(this.bottles, this.mainCapacity)) {
+      if (!this.won && global.SandSolver.isWon(this.bottles, this.mainCapacity)) {
         this._handleWin();
         return;
       }
 
       // Check Deadlock (no valid pours remaining)
-      if (!global.SandSolver.hasAnyValidMove(this.bottles, this.mainCapacity)) {
+      if (!this.won && !global.SandSolver.hasAnyValidMove(this.bottles, this.mainCapacity)) {
         this.elDeadlockBar.classList.remove('hidden');
       }
     }
@@ -622,7 +680,7 @@
 
     // Boosters
     doUndo() {
-      if (this.pour || this.history.length === 0 || this.won) return;
+      if (this.pours.length > 0 || this.history.length === 0 || this.won) return;
 
       if (this.undosLeft > 0) {
         this.undosLeft--;
@@ -637,7 +695,7 @@
 
       const prev = this.history.pop();
       this.bottles = this._cloneBottles(prev.bottles);
-      this.moves = prev.moves;
+      this.moves = Math.max(0, this.moves - (prev.moveDelta !== undefined ? prev.moveDelta : 1));
       this.selectedIndex = -1;
       this.hint = null;
       this.elDeadlockBar.classList.add('hidden');
@@ -647,7 +705,8 @@
     }
 
     doRestart() {
-      if (this.pour) return;
+      global.SandAudio.stopAllPours();
+      this.pours = [];
       global.SandAudio.playMagic();
       this.bottles = this._cloneBottles(this.initialBottlesSnapshot);
       this.selectedIndex = -1;
@@ -664,7 +723,7 @@
     }
 
     doHint() {
-      if (this.pour || this.won) return;
+      if (this.pours.length > 0 || this.won) return;
       if (this.hint) {
         this.showToast('Follow the golden arc!');
         return;
@@ -692,7 +751,7 @@
     }
 
     doAddBottle() {
-      if (this.pour || this.won) return;
+      if (this.pours.length > 0 || this.won) return;
       if (this.addedBottlesThisLevel >= 2) {
         global.SandAudio.playInvalid();
         this.showToast('Maximum extra bottles summoned for this level!');
@@ -733,7 +792,7 @@
     }
 
     doShuffle() {
-      if (this.pour || this.won) return;
+      if (this.pours.length > 0 || this.won) return;
       if (this.save.shuffleCharges <= 0 && this.save.stardust < 20) {
         global.SandAudio.playInvalid();
         this.showToast('Need 20 ★ Stardust for Magic Sift!');
@@ -743,7 +802,7 @@
       // Save undo point before sift
       this.history.push({
         bottles: this._cloneBottles(this.bottles),
-        moves: this.moves
+        moveDelta: 0
       });
 
       const ok = global.SandLevels.siftBottles(this.bottles, this.mainCapacity);
@@ -794,9 +853,12 @@
         if (this.shakes[k] <= 0) delete this.shakes[k];
       }
 
-      // Update active pour choreography
-      if (this.pour) {
-        this._updatePour(dt);
+      // Update all active concurrent pour choreographies
+      if (this.pours.length > 0) {
+        const snapshot = this.pours.slice();
+        for (let i = 0; i < snapshot.length; i++) {
+          this._updatePour(snapshot[i], dt);
+        }
       }
 
       // Update falling sand grains & ambient stardust
@@ -809,7 +871,7 @@
         mainCapacity: this.mainCapacity,
         selectedIndex: this.selectedIndex,
         hoveredIndex: this.hoveredIndex,
-        pour: this.pour,
+        pours: this.pours,
         hint: this.hint,
         showSymbols: !!this.save.showSymbols,
         completedCount: global.SandSolver.countCompleted(this.bottles, this.mainCapacity),
@@ -820,8 +882,7 @@
       requestAnimationFrame((t) => this._tick(t));
     }
 
-    _updatePour(dt) {
-      const p = this.pour;
+    _updatePour(p, dt) {
       const { easeInOutCubic, lerp } = global.SandEase;
       const srcRect = this.layout.rects[p.fromIndex];
       const dstRect = this.layout.rects[p.toIndex];
@@ -844,7 +905,7 @@
           if (!p.audioStarted) {
             p.audioStarted = true;
             const fillRatio = dstBottle.layers.length / dstBottle.capacity;
-            global.SandAudio.startPour(fillRatio, p.pourDuration);
+            global.SandAudio.startPour(p.id, fillRatio, p.pourDuration);
           }
         }
       } else if (p.phase === 'pour') {
@@ -871,8 +932,8 @@
         this.renderer.emitPourGrains(mouthX, mouthY, dstRect.cx, surfaceY, p.colorId, 1.15);
 
         if (u >= 1) {
-          global.SandAudio.stopPour();
-          this._commitPourState();
+          global.SandAudio.stopPour(p.id);
+          this._commitPourState(p);
           p.phase = 'return';
           p.t = 0;
           p.returnStartX = p.curX;
@@ -887,7 +948,7 @@
         p.curAngle = lerp(p.returnStartAngle, 0, e);
 
         if (u >= 1) {
-          this._onPourFinished();
+          this._onPourFinished(p.id);
         }
       }
     }

@@ -826,7 +826,8 @@
       const ctx = this.ctx;
       const W = this.width;
       const H = this.height;
-      const { bottles, layout, mainCapacity, selectedIndex, hoveredIndex, pour, hint, showSymbols, completedCount, shakes, time } = state;
+      const { bottles, layout, mainCapacity, selectedIndex, hoveredIndex, pours, hint, showSymbols, completedCount, shakes, time } = state;
+      const activePours = pours || [];
 
       ctx.clearRect(0, 0, W, H);
 
@@ -853,24 +854,36 @@
       // Draw apothecary wooden shelves
       this._drawShelves(ctx, layout.shelves);
 
-      // Draw destination bottle & all stationary bottles first, then active pouring bottle on top!
-      const pouringSrcIdx = pour ? pour.fromIndex : -1;
+      // Index active pouring sources & receiving destinations
+      const pouringSrcSet = new Set();
+      const receivingMap = new Map();
+      for (let p = 0; p < activePours.length; p++) {
+        const pour = activePours[p];
+        pouringSrcSet.add(pour.fromIndex);
+        if (pour.phase === 'pour') {
+          receivingMap.set(pour.toIndex, pour);
+        }
+      }
 
+      // Draw all stationary & receiving bottles first, then active airborne pouring bottles on top!
       for (let i = 0; i < bottles.length; i++) {
-        if (i === pouringSrcIdx) continue;
+        if (pouringSrcSet.has(i)) continue;
         const b = bottles[i];
         const r = layout.rects[i];
         const isSelected = i === selectedIndex;
-        const liftY = isSelected ? -20 : (i === hoveredIndex && !global.SandSolver.isBottleLocked(b, completedCount) && !b.completed ? -5 : 0);
+        const incoming = receivingMap.get(i);
+        const liftY = isSelected
+          ? -20
+          : (i === hoveredIndex && !incoming && !global.SandSolver.isBottleLocked(b, completedCount) && !b.completed ? -5 : 0);
 
         let pourFillUnits = 0;
         let pourFillColor = null;
         let pourMoundPeak = 0;
-        if (pour && pour.toIndex === i && pour.phase === 'pour') {
-          pourFillUnits = pour.amount * pour.pourProgress;
-          pourFillColor = pour.colorId;
+        if (incoming) {
+          pourFillUnits = incoming.amount * incoming.pourProgress;
+          pourFillColor = incoming.colorId;
           // Mound peaks smoothly in middle of pour and settles flat at end
-          pourMoundPeak = Math.sin(pour.pourProgress * Math.PI);
+          pourMoundPeak = Math.sin(incoming.pourProgress * Math.PI);
         }
 
         const shakeOffset = shakes[i] ? Math.sin(shakes[i] * 48) * 6.5 * shakes[i] : 0;
@@ -881,7 +894,7 @@
           angle: 0,
           scale: 1,
           selected: isSelected,
-          hovered: i === hoveredIndex,
+          hovered: i === hoveredIndex && !incoming,
           hintRole: hint ? (hint.from === i ? 'from' : hint.to === i ? 'to' : null) : null,
           isLocked: global.SandSolver.isBottleLocked(b, completedCount),
           showSymbols,
@@ -894,9 +907,12 @@
         });
       }
 
-      // Draw falling sand stream BEHIND the tilted pouring bottle mouth & INSIDE destination
-      if (pour && pour.phase === 'pour') {
-        this._drawPourStream(ctx, pour, layout, bottles, time);
+      // Draw all active falling sand streams BEHIND tilted pouring bottle mouths
+      for (let p = 0; p < activePours.length; p++) {
+        const pour = activePours[p];
+        if (pour.phase === 'pour') {
+          this._drawPourStream(ctx, pour, layout, bottles, time);
+        }
       }
 
       // Draw individual falling sand grains
@@ -908,11 +924,13 @@
       }
       ctx.globalAlpha = 1;
 
-      // Draw active pouring source bottle on top
-      if (pouringSrcIdx >= 0) {
-        const b = bottles[pouringSrcIdx];
-        const r = layout.rects[pouringSrcIdx];
-        const drainUnits = pour.phase === 'pour' ? pour.amount * pour.pourProgress : (pour.phase === 'return' ? pour.amount : 0);
+      // Draw all active airborne pouring source bottles on top
+      for (let p = 0; p < activePours.length; p++) {
+        const pour = activePours[p];
+        const b = bottles[pour.fromIndex];
+        const r = layout.rects[pour.fromIndex];
+        // Note: once committed (return phase), src.layers has already been popped, so drainUnits is 0!
+        const drainUnits = pour.phase === 'pour' ? pour.amount * pour.pourProgress : 0;
 
         this._drawBottle(ctx, b, r, {
           x: pour.curX,

@@ -9,7 +9,7 @@
       this.ctx = null;
       this.muted = false;
       this.noiseBuffer = null;
-      this.activePour = null;
+      this.activePours = new Map();
     }
 
     ensureContext() {
@@ -48,7 +48,7 @@
     setMuted(muted) {
       this.muted = !!muted;
       if (this.muted) {
-        this.stopPour();
+        this.stopAllPours();
       }
     }
 
@@ -128,9 +128,9 @@
       osc.stop(now + 0.16);
     }
 
-    // Start continuous ASMR granular sand pouring loop
-    startPour(fillRatioStart = 0.2, durationSec = 0.55) {
-      this.stopPour();
+    // Start continuous ASMR granular sand pouring loop (supports multiple concurrent pours)
+    startPour(pourId = 'default', fillRatioStart = 0.2, durationSec = 0.55) {
+      this.stopPour(pourId);
       const ctx = this.ensureContext();
       if (!ctx || !this.noiseBuffer) return;
 
@@ -162,8 +162,9 @@
       bp2.Q.value = 3.2;
 
       const gain = ctx.createGain();
+      const targetGain = this.activePours.size > 0 ? 0.11 : 0.16;
       gain.gain.setValueAtTime(0.001, now);
-      gain.gain.linearRampToValueAtTime(0.16, now + 0.06);
+      gain.gain.linearRampToValueAtTime(targetGain, now + 0.06);
 
       src.connect(hp);
       hp.connect(bp1);
@@ -172,13 +173,14 @@
       gain.connect(ctx.destination);
 
       src.start(now, Math.random() * 1.2);
-      this.activePour = { src, gain };
+      this.activePours.set(pourId, { src, gain });
     }
 
-    stopPour() {
-      if (!this.activePour) return;
-      const { src, gain } = this.activePour;
-      this.activePour = null;
+    stopPour(pourId = 'default') {
+      const entry = this.activePours.get(pourId);
+      if (!entry) return;
+      this.activePours.delete(pourId);
+      const { src, gain } = entry;
       try {
         const now = this.ctx ? this.ctx.currentTime : 0;
         gain.gain.cancelScheduledValues(now);
@@ -187,6 +189,12 @@
         src.stop(now + 0.1);
       } catch (_) {
         // Ignore already stopped sources
+      }
+    }
+
+    stopAllPours() {
+      for (const id of Array.from(this.activePours.keys())) {
+        this.stopPour(id);
       }
     }
 
